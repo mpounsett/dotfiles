@@ -1,57 +1,29 @@
 # vim:autoindent:expandtab:ts=4
+#
 
-# Setup the SSH agent
-if [[ -z "$SSH_TTY" && -z "$INTELLIJ_ENVIRONMENT_READER" ]]; then
-    # First, check if ssh-agent is running already, and if it isn't start it
-    # up.
-    SSH_AGENT_SETUP=0
+# Setup the SSH agent.  Use whatever agent the environment already provides
+# (launchd on MacOS, a desktop keyring, etc.); only start one if none exists.
+if [[ -z "$SSH_TTY" ]]; then
     SSH_AGENT_ENV_FILE="${HOME}/.ssh/agent_env"
 
-    # OpenSSH 10.2p1 takes over ~/.ssh/agent, which I used to use for
-    # $SSH_AGENT_ENV_FILE.  So, check if that exists and is a file, and if it
-    # is a file, delete it.
-    if [[ -f "${HOME}/.ssh/agent" ]]; then
-        rm "${HOME}/.ssh/agent"
+    # ssh-add -l exits 0 = has keys, 1 = agent is empty, 2 = no agent
+    ssh-add -l >& /dev/null
+    if [[ $? -eq 2 && -f "${SSH_AGENT_ENV_FILE}" ]]; then
+        source "${SSH_AGENT_ENV_FILE}" > /dev/null
+        ssh-add -l >& /dev/null
+    fi
+    if [[ $? -eq 2 ]]; then
+        echo "Setting up new ssh-agent environment."
+        (umask 077; ssh-agent > "${SSH_AGENT_ENV_FILE}")
+        source "${SSH_AGENT_ENV_FILE}" > /dev/null
     fi
 
-    if [[ -f "${SSH_AGENT_ENV_FILE}" ]]; then
-        # The agent environment file includes an echo statement that I don't
-        # want printing during shell setup, so redirect stdout.
-        source "${SSH_AGENT_ENV_FILE}" > /dev/null
-    fi
-    if [[ -n "$SSH_AGENT_PID" ]]; then
-        kill -0 $SSH_AGENT_PID >& /dev/null
-        if [[ $? -eq 0 ]]; then
-            pid_comm=`ps -p $SSH_AGENT_PID -o comm | tail -1`
-            if [[ $pid_comm =~ 'ssh-agent$' ]]; then
-                SSH_AGENT_SETUP=1
-            fi
-        fi
-    fi
-    if [[ "${SSH_AGENT_SETUP}" -eq 0 ]]; then
-        echo "Setting up new ssh-agent environment."
-        ssh-agent > "${SSH_AGENT_ENV_FILE}"
-        # The agent environment file includes an echo statement that I don't
-        # want printing during shell setup, so redirect stdout.
-        source "${SSH_AGENT_ENV_FILE}" > /dev/null
-    fi
-    # And then check whether there are any identities added, because ssh-agent
-    # may have been auto-started by MacOS on boot, in which case it's running
-    # but empty.
-    ids=$(ssh-add -l | head -1)
-    if [[ $ids =~ 'no identities.$' ]]; then
-        if [[ -f ~/.ssh/conundrum ]]; then
-            ssh-add ~/.ssh/conundrum
-        fi
-        if [[ -f ~/.ssh/oarc ]]; then
-            ssh-add ~/.ssh/oarc
-        fi
-        if [[ -f ~/.ssh/conundrum-github ]]; then
-            ssh-add ~/.ssh/conundrum-github
-        fi
-        if [[ -f ~/.ssh/isc-gitlab ]]; then
-            ssh-add ~/.ssh/isc-gitlab
-        fi
+    # Load keys if the agent is empty and we have a terminal to prompt on
+    ssh-add -l >& /dev/null
+    if [[ $? -eq 1 && -t 0 ]]; then
+        for key in conundrum oarc conundrum-github isc-gitlab; do
+            [[ -f ~/.ssh/${key} ]] && ssh-add ~/.ssh/${key}
+        done
     fi
 fi
 
